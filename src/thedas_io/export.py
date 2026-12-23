@@ -1792,6 +1792,19 @@ def _collapsed_rows(row_map: Any, triangles: Any) -> set:
     return collapsed
 
 
+def _triangulated_loops(data: Any) -> list:
+    # Prefer Blender's own triangulator (ear-clipping/polyfill) so concave
+    # n-gons and quads from Limited Dissolve match the viewport instead of
+    # bridging outside the polygon with naive fan triangulation.
+    if hasattr(data, "calc_loop_triangles"):
+        data.calc_loop_triangles()
+        return [tuple(zip(lt.vertices, lt.loops)) for lt in data.loop_triangles]
+    faces = [
+        [(v, poly.loop_start + k) for k, v in enumerate(poly.vertices)] for poly in data.polygons
+    ]
+    return triangulate_loops(faces)
+
+
 def _loop_tangents(data: Any, row_loop: dict) -> dict | None:
     # per-row (tangent xyz, binormal xyz) via Blender's MikkTSpace
     try:
@@ -1800,27 +1813,58 @@ def _loop_tangents(data: Any, row_loop: dict) -> dict | None:
         return None
     if not len(layers):
         return None
+
+    has_ngons = any(len(p.vertices) > 4 for p in getattr(data, "polygons", ()))
+    orig_to_tri: dict[int, int] | None = None
+    work: Any = None
     try:
-        work = data.copy()
-    except (AttributeError, ImportError, RuntimeError):
-        return None
-    try:
-        for layer in work.uv_layers:
-            for loop in work.loops:
-                u, v = layer.data[loop.index].uv
-                layer.data[loop.index].uv = (u, 1.0 - v)
+        if has_ngons and hasattr(data, "calc_loop_triangles"):
+            data.calc_loop_triangles()
+            lt_tris = list(data.loop_triangles)
+            work = bpy.data.meshes.new("_thedas_io_tangents_tmp")
+            work.from_pydata(
+                [tuple(v.co)[:3] for v in data.vertices],
+                [],
+                [tuple(lt.vertices) for lt in lt_tris],
+            )
+            flat_loops = [li for lt in lt_tris for li in lt.loops]
+            orig_to_tri = {}
+            for tri_li, orig_li in enumerate(flat_loops):
+                orig_to_tri.setdefault(orig_li, tri_li)
+            corners = getattr(data, "corner_normals", None)
+            if corners is not None and len(corners) == len(data.loops):
+                work.normals_split_custom_set([tuple(corners[li].vector)[:3] for li in flat_loops])
+            for src_layer in layers:
+                dst_layer = work.uv_layers.new(name=src_layer.name)
+                if dst_layer is None:
+                    continue
+                uvs: list[float] = []
+                for li in flat_loops:
+                    u, v = src_layer.data[li].uv
+                    uvs.extend((u, 1.0 - v))
+                dst_layer.data.foreach_set("uv", uvs)
+        else:
+            work = data.copy()
+            for layer in work.uv_layers:
+                for loop in work.loops:
+                    u, v = layer.data[loop.index].uv
+                    layer.data[loop.index].uv = (u, 1.0 - v)
+
         work.calc_tangents(uvmap=work.uv_layers[0].name)
-        return {
-            r: (tuple(work.loops[li].tangent)[:3], tuple(work.loops[li].bitangent)[:3])
-            for r, li in row_loop.items()
-        }
+        out: dict = {}
+        for r, li in row_loop.items():
+            idx = orig_to_tri.get(li) if orig_to_tri is not None else li
+            if idx is not None:
+                out[r] = (tuple(work.loops[idx].tangent)[:3], tuple(work.loops[idx].bitangent)[:3])
+        return out
     except (AttributeError, ReferenceError, IndexError, TypeError, ValueError, RuntimeError):
         return None
     finally:
-        try:
-            bpy.data.meshes.remove(work)
-        except (AttributeError, ReferenceError, RuntimeError, ValueError, NameError):
-            pass
+        if work is not None:
+            try:
+                bpy.data.meshes.remove(work)
+            except (AttributeError, ReferenceError, RuntimeError, ValueError, NameError):
+                pass
 
 
 def _bone_rename_map(obj: Any, bone_map: dict) -> dict:
@@ -2105,15 +2149,12 @@ def _rebuild_chunk(chunk: Any, obj: Any, bstate: Any, blob: bytes = b"", fill: b
     corners = getattr(data, "corner_normals", None)
     if corners is not None and len(corners) != len(data.loops):
         corners = None
-    faces = [
-        [(v, poly.loop_start + k) for k, v in enumerate(poly.vertices)] for poly in data.polygons
-    ]
     positions, weights = bstate["positions"], bstate["weights"]
     seen: dict = {}
     rows: list = []
     new_tris: list = []
     new_row_loop: dict = {}
-    for a, b, c in triangulate_loops(faces):
+    for a, b, c in _triangulated_loops(data):
         tri = []
         for v, li in (a, b, c):
             uvkey = tuple(tuple(data.uv_layers[i].data[li].uv) for i in range(ndecl_uv))

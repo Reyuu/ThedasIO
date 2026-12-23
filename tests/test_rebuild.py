@@ -531,3 +531,44 @@ def test_rebuilt_output_is_stable():
     )
     obj2 = _MeshObj(data, {"thedas_io_row_to_vert": list(range(re["vert_count"]))})
     assert _msh_bytes({"model": back, "raw": out, "objects": [(obj2, back.chunks[0])]}) is None
+
+
+def test_rebuild_prefers_calc_loop_triangles_over_fan():
+    # Concave L-shape (6 verts). Fan triangulation from v0 creates a stray
+    # inverted triangle bridging the notch (0, 2, 3), whereas Blender's
+    # loop_triangles keep every triangle inside the polygon.
+    from types import SimpleNamespace
+
+    pos = [
+        (0.0, 0.0, 0.0),
+        (2.0, 0.0, 0.0),
+        (2.0, 1.0, 0.0),
+        (1.0, 1.0, 0.0),
+        (1.0, 2.0, 0.0),
+        (0.0, 2.0, 0.0),
+    ]
+    uvs = [(p[0] / 2.0, p[1] / 2.0) for p in pos]
+    nrm = [(0.0, 0.0, 1.0)] * len(pos)
+
+    class _LoopTriData(_Data):
+        def __init__(self):
+            super().__init__(pos, [(0, 1, 2, 3, 4, 5)], uvs, nrm)
+            self.called = False
+            self.loop_triangles = []
+
+        def calc_loop_triangles(self):
+            self.called = True
+            self.loop_triangles = [
+                SimpleNamespace(vertices=(0, 1, 2), loops=(0, 1, 2)),
+                SimpleNamespace(vertices=(0, 2, 3), loops=(0, 2, 3)),
+                SimpleNamespace(vertices=(0, 3, 5), loops=(0, 3, 5)),
+                SimpleNamespace(vertices=(3, 4, 5), loops=(3, 4, 5)),
+            ]
+
+    data = _LoopTriData()
+    vreg, ireg, nrows, ncounts, _, rmap = _rebuild_chunk(_chunk(), _Obj(data), _bstate(pos))
+    assert data.called is True
+    assert (nrows, ncounts) == (6, 12)
+    assert tuple(ireg) == (0, 1, 2, 0, 2, 3, 0, 3, 4, 3, 5, 4)
+    assert rmap == [0, 1, 2, 3, 5, 4]
+    assert struct.unpack_from("<2f", vreg, 5 * 32 + 24) == (0.5, 0.0)  # v4 UV (0.5, 1.0) flipped
