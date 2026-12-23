@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import os
 import sqlite3
 import struct
 import subprocess
@@ -8,15 +10,77 @@ from pathlib import Path
 from typing import Any
 
 SOURCE = Path(__file__).with_name("cook.cs")
-HELPER = Path(__file__).with_name("cook.exe")
 MAGIC = b"NXS\x01MESH"
 DEFAULTS = {"edge": 0.001, "axis": 0xFF, "extent": 0.0}
 TIMEOUT = 120
+COMPILE_TIMEOUT = 60
 
 
 # cooking could not run, or the library refused the mesh
 class CookerError(RuntimeError):
     pass
+
+
+def compiler_path() -> Path | None:
+    windir = os.environ.get("WINDIR") or r"C:\Windows"
+    candidate = Path(windir) / "Microsoft.NET" / "Framework" / "v4.0.30319" / "csc.exe"
+    return candidate if candidate.is_file() else None
+
+
+def _cache_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    return Path(base) / "ThedasIO"
+
+
+def helper_path() -> Path:
+    digest = hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:12]
+    return _cache_dir() / f"cook-{digest}.exe"
+
+
+def ensure_helper() -> Path:
+    # compile cook.cs on first use so the shipped extension contains no .exe
+    if not SOURCE.is_file():
+        raise CookerError("cook.cs is missing from the add-on; reinstall it")
+    target = helper_path()
+    if target.is_file():
+        return target
+    csc = compiler_path()
+    if csc is None:
+        raise CookerError(
+            "Windows .NET Framework 4.x compiler (csc.exe) not found; "
+            "mesh cooking requires .NET Framework 4.x"
+        )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix="cook-", suffix=".exe", dir=target.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        result = subprocess.run(
+            [
+                str(csc),
+                "/nologo",
+                "/platform:x86",
+                "/target:exe",
+                f"/out:{tmp}",
+                str(SOURCE),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=COMPILE_TIMEOUT,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if result.returncode != 0 or not tmp.is_file():
+            detail = (result.stderr or result.stdout).strip()
+            raise CookerError(f"failed to compile cook.cs: {detail}")
+        try:
+            os.replace(tmp, target)
+        except PermissionError:
+            if not target.is_file():
+                raise
+    finally:
+        tmp.unlink(missing_ok=True)
+    return target
 
 
 # the game's cooking library: DAO ships nxcooking.dll, DA2 physxcooking.dll
@@ -53,7 +117,10 @@ def game_dll(game_dir: Any = None, db_path: Any = None, game: Any = None) -> Pat
 
 
 def available(game_dir: Any = None, db_path: Any = None, game: Any = None) -> bool:
-    return HELPER.is_file() and game_dll(game_dir, db_path, game) is not None
+    if not SOURCE.is_file():
+        return False
+    can_host = helper_path().is_file() or compiler_path() is not None
+    return can_host and game_dll(game_dir, db_path, game) is not None
 
 
 def context_paths(context: Any = None) -> tuple:
@@ -98,14 +165,13 @@ def cook_triangle_mesh(
     extent: float = DEFAULTS["extent"],
 ) -> bytes:
     # verts are (x, y, z), tris are (a, b, c) indices
-    # raises CookerError when cook.exe, the library, or PhysX fails
-    if not HELPER.is_file():
-        raise CookerError("cook.exe is missing from the add-on; reinstall it")
+    # raises CookerError when cooking cannot run or PhysX fails
     dll = game_dll(game_dir, db_path, game)
     if dll is None:
         raise CookerError(
             "nxcooking.dll/physxcooking.dll not found: point the addon at the game folder"
         )
+    helper = ensure_helper()
 
     verts = list(verts)
     tris = list(tris)
@@ -120,7 +186,7 @@ def cook_triangle_mesh(
         out = work / "cooked.bin"
         result = subprocess.run(
             [
-                str(HELPER),
+                str(helper),
                 str(dll),
                 str(mesh),
                 str(out),

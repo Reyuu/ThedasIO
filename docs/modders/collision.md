@@ -53,7 +53,8 @@ has no .phy to add collision to".
 **Add Mesh** builds collision from the selected model mesh. If you have faces
 selected it uses those; if you have vertices selected it uses their convex
 hull; otherwise it uses the whole mesh. The mesh is cooked with the game's
-cooking library (cook.exe plus nxcooking.dll or physxcooking.dll), so the
+cooking library (compiled on first use from cook.cs with Windows' built-in .NET
+compiler, plus nxcooking.dll or physxcooking.dll), so the
 add-on must find the game folder and its cooking DLL. If cooking fails, the
 shape is not added.
 

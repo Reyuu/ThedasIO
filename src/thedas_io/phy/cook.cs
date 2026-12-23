@@ -16,7 +16,15 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
+
+[assembly: AssemblyTitle("ThedasIO PhysX Mesh Cooker Helper")]
+[assembly: AssemblyDescription("32-bit bridge invoking the game's PhysX 2.8.1 cooking library for ThedasIO.")]
+[assembly: AssemblyProduct("ThedasIO")]
+[assembly: AssemblyCompany("ThedasIO")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
 
 static class Cook
 {

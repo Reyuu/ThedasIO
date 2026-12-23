@@ -66,10 +66,28 @@ def test_game_dll_falls_back_to_the_asset_database(tmp_path):
     assert cooker.game_dll(db_path=db) == dll
 
 
-def test_ships_the_cooker_executable():
-    # ships ready; nothing compiles at run time
-    assert cooker.HELPER.is_file(), "cook.exe is missing from the add-on"
-    assert cooker.HELPER.read_bytes()[:2] == b"MZ"
+def test_ships_cooker_source_without_binary():
+    # cook.cs ships as plain source and compiles on demand; no .exe in the package
+    assert cooker.SOURCE.is_file(), "cook.cs is missing from the add-on"
+    assert not cooker.SOURCE.with_name("cook.exe").exists()
+
+
+@pytest.mark.skipif(cooker.compiler_path() is None, reason="requires Windows csc.exe")
+def test_ensure_helper_compiles_and_caches(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    helper = cooker.ensure_helper()
+    assert helper.is_file()
+    assert helper.read_bytes()[:2] == b"MZ"
+    mtime = helper.stat().st_mtime_ns
+    assert cooker.ensure_helper() == helper
+    assert helper.stat().st_mtime_ns == mtime
+
+
+def test_missing_compiler_is_a_clear_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(cooker, "compiler_path", lambda: None)
+    with pytest.raises(cooker.CookerError, match=r"csc\.exe"):
+        cooker.ensure_helper()
 
 
 def test_game_dll_picks_the_games_own_cooker(tmp_path):

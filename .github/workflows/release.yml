@@ -116,6 +116,22 @@ jobs:
           uv run tools/deploy.py --package $zip
           "ZIP=$zip" >> $env:GITHUB_ENV
 
+      - name: Ensure no bundled executables
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($env:ZIP)
+          try {
+            $exes = $archive.Entries | Where-Object { $_.FullName -match '\.exe$' }
+            if ($exes) {
+              $names = ($exes | ForEach-Object { $_.FullName }) -join ", "
+              Write-Error "Packaged archive must not contain .exe files: $names"
+              exit 1
+            }
+          } finally {
+            $archive.Dispose()
+          }
+
       - name: Upload release artifact
         uses: actions/upload-artifact@v7
         with:
