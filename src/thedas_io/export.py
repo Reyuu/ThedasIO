@@ -117,6 +117,7 @@ Item = TypedDict(
         "phy_additions": list,
         "phy_removals": list,
         "collision": list,
+        "row": dict,
     },
     total=False,
 )
@@ -124,9 +125,22 @@ Item = TypedDict(
 ITEMS: dict[str, Item] = {}
 _LOADED_ITEMS: list[Item] = []
 
+# the resolving row keys worth persisting: everything else is per-import state
+_ROW_KEYS = ("package", "filename", "ext", "path", "name_hash", "resource")
 
-def remember(filename: str, kind: str, model: Any, raw: bytes) -> Item:
+
+def _row_subset(row: Any) -> dict:
+    # keep the row JSON-safe so it can ride in the scene registry blob. every
+    # key the resolver reads must be present even when empty: resolve() tests
+    # row["package"] directly, so dropping a None package breaks the restore
+    if not row:
+        return {}
+    return {k: row[k] for k in _ROW_KEYS if k in row}
+
+
+def remember(filename: str, kind: str, model: Any, raw: bytes, row: Any = None) -> Item:
     # fresh import replaces the old one so edits export, not first-read bytes
+    source = _row_subset(row)
     item = ITEMS.get(filename)
     if item is None:
         item = ITEMS[filename] = {
@@ -135,6 +149,7 @@ def remember(filename: str, kind: str, model: Any, raw: bytes) -> Item:
             "model": model,
             "raw": raw,
             "objects": [],
+            "row": source,
         }
         _LOADED_ITEMS.append(item)
     elif model is not None:
@@ -143,11 +158,15 @@ def remember(filename: str, kind: str, model: Any, raw: bytes) -> Item:
             item["model"] = model
             item["raw"] = raw
             item["objects"] = []
+            if source:
+                item["row"] = source
     else:
         # textures carry no model so just clear, newest image wins
         item["kind"] = kind
         item["raw"] = raw
         item["objects"] = []
+        if source:
+            item["row"] = source
     return item
 
 

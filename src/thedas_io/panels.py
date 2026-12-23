@@ -301,6 +301,10 @@ class THEDAS_IO_PT_export(bpy.types.Panel):
             rows=4,
         )
 
+        row = self.layout.row(align=True)
+        row.operator("thedas_io.new_mesh", text="New Mesh")
+        self.layout.prop(scene, "thedas_io_new_mesh_name", text="Export name")
+
         if scene.thedas_io_rename_export:
             THEDAS_IO_UL_rename.draw_header(self.layout)
             self.layout.template_list(

@@ -219,6 +219,7 @@ def test_register_unregister():
         ui.THEDAS_IO_OT_import_asset,
         ui.THEDAS_IO_OT_import_file,
         ui.THEDAS_IO_OT_export_assets,
+        ui.THEDAS_IO_OT_new_mesh,
         ui.THEDAS_IO_OT_check_model,
         ui.THEDAS_IO_OT_reload_textures,
         ui.THEDAS_IO_OT_export_substance,
@@ -470,6 +471,7 @@ def test_browser_refresh_and_draw(tmp_path):
     export_panel = cast(Any, ui.THEDAS_IO_PT_export())
     export_panel.draw(SimpleNamespace(scene=scene))
     assert export_panel.layout.operators == [
+        "thedas_io.new_mesh",
         "thedas_io.reload_textures",
         "thedas_io.check_model",
         "thedas_io.export_animation",
@@ -496,6 +498,7 @@ def test_browser_refresh_and_draw(tmp_path):
     disk_export = cast(Any, ui.THEDAS_IO_PT_export())
     disk_export.draw(SimpleNamespace(scene=scene))
     assert disk_export.layout.operators == [
+        "thedas_io.new_mesh",
         "thedas_io.reload_textures",
         "thedas_io.check_model",
         "thedas_io.export_animation",
@@ -1592,7 +1595,7 @@ def test_mmh_import_materials_follow_the_mshh_node(monkeypatch, tmp_path):
     monkeypatch.setattr(importers, "MSHReader", lambda raw: SimpleNamespace(mesh=mesh))
     built: dict = {}
 
-    def fake_chunk_object(ctx, m, c, raw, source, weld=True):
+    def fake_chunk_object(ctx, m, c, raw, source, weld=True, row=None):
         built["obj"] = SimpleNamespace(name="robem1")
         return built["obj"]
 
@@ -1646,7 +1649,7 @@ def test_mmh_import_registers_the_msh_by_its_leaf(monkeypatch, tmp_path):
     seen: dict = {}
     monkeypatch.setattr(importers, "MSHReader", lambda raw: SimpleNamespace(mesh=mesh))
 
-    def fake_chunk_object(ctx, m, c, raw, source, weld=True):
+    def fake_chunk_object(ctx, m, c, raw, source, weld=True, row=None):
         seen["source"] = source
         return SimpleNamespace(name="robem1")
 

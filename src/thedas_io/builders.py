@@ -260,7 +260,13 @@ def _unit_normal(n: Any) -> tuple:
 
 
 def build_chunk_object(
-    context: Any, mesh: Any, chunk: Any, raw: bytes, source: str, weld: bool = True
+    context: Any,
+    mesh: Any,
+    chunk: Any,
+    raw: bytes,
+    source: str,
+    weld: bool = True,
+    row: Any = None,
 ) -> Any:
     # one blender object per chunk, registers source msh for export
 
@@ -309,8 +315,8 @@ def build_chunk_object(
         cells = getattr(attr, "data", None)
         if cells is not None:
             per_vert: list = [None] * len(positions)
-            for row, rgba in enumerate(build["colors"]):
-                v = row_to_vert[row] if row_to_vert else row
+            for row_i, rgba in enumerate(build["colors"]):
+                v = row_to_vert[row_i] if row_to_vert else row_i
                 if v < len(per_vert) and per_vert[v] is None:
                     per_vert[v] = rgba
             cells.foreach_set(
@@ -333,8 +339,8 @@ def build_chunk_object(
         if cells is None:
             continue
         frame_rows: list = [None] * len(positions)
-        for row, vec in enumerate(values):
-            v = row_to_vert[row] if row_to_vert else row
+        for row_i, vec in enumerate(values):
+            v = row_to_vert[row_i] if row_to_vert else row_i
             if v < len(frame_rows) and frame_rows[v] is None:
                 frame_rows[v] = vec
         cells.foreach_set("color", [c for vec in frame_rows for c in (vec or (0.0, 0.0, 0.0, 0.0))])
@@ -349,5 +355,5 @@ def build_chunk_object(
         group = obj.vertex_groups.new(name=f"bone_{bone}")
         for vidx, weight in members:
             group.add([row_to_vert[vidx] if row_to_vert else vidx], weight, "REPLACE")
-    remember(source, "msh", mesh, raw)["objects"].append((obj, chunk))
+    remember(source, "msh", mesh, raw, row=row)["objects"].append((obj, chunk))
     return obj

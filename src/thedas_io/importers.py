@@ -44,7 +44,7 @@ def _import_row(
         raw = local.read_bytes()
         mesh = MSHReader(raw).mesh
         objs = [
-            build_chunk_object(context, mesh, chunk, raw, row["filename"], weld)
+            build_chunk_object(context, mesh, chunk, raw, row["filename"], weld, row=row)
             for chunk in mesh.chunks  # type: ignore
         ]
         notes: list = []
@@ -85,7 +85,7 @@ def _import_row(
             if smesh is not None:
                 for chunk in smesh.chunks:  # type: ignore
                     chunks[chunk.name] = build_chunk_object(
-                        context, smesh, chunk, sraw, source, weld
+                        context, smesh, chunk, sraw, source, weld, row=row
                     )
                 # log mesh resolution details for DA2 variants
                 if msh_name:
@@ -96,7 +96,7 @@ def _import_row(
                 f"{row['filename']}: sibling mesh {msh_name} not found, imported the skeleton only"
             )
 
-        reg = remember(row["filename"], "mmh", tree, raw)
+        reg = remember(row["filename"], "mmh", tree, raw, row=row)
         stats = build_hierarchy(context, tree, chunks)
         reg["hosts"] = stats["hosts"]
         reg["armature"] = stats["armature"]

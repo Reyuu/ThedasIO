@@ -4882,3 +4882,295 @@ def test_bone_order_is_stored_and_custom_group_exports():
     assert result["weights"] >= 3
     assert result["picked"] == ["FINISHED"]
     assert result["picked_ok"] is True
+
+
+def test_reopening_after_disk_import_restores_registry():
+    """The reported bug, disk flavour: a file imported from disk, with no
+    database involved, must still export after the .blend is reopened.
+
+    Each item records its source row, so the restore resolves the file from its
+    own folder instead of requiring the asset database.
+    """
+    first = run(
+        textwrap.dedent("""\
+        import os
+        import shutil
+        import sys
+        import tempfile
+        def main():
+            sys.path.insert(0, "src")
+            import thedas_io as ext
+            try:
+                ext.unregister()
+            except Exception:
+                pass
+            ext.register()
+            import bpy
+            from thedas_io.export import ITEMS
+            tmp = tempfile.mkdtemp()
+            for name in ("c_corspidra_0.mmh", "c_corspidr_0.msh"):
+                shutil.copy(os.path.join("data", name), os.path.join(tmp, name))
+            sc = bpy.context.scene
+            sc.thedas_io_disk_file = os.path.join(tmp, "c_corspidra_0.mmh")
+            sc.thedas_io_disk_local = True
+            res = sorted(bpy.ops.thedas_io.import_file())
+            bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tmp, "scene.blend"))
+            return {"blend": os.path.join(tmp, "scene.blend"),
+                    "items": sorted(ITEMS), "res": res}
+        """)
+    )
+    assert first["res"] == ["FINISHED"]
+    assert "c_corspidra_0.mmh" in first["items"]
+    assert "c_corspidr_0.msh" in first["items"]
+
+    again = run(
+        textwrap.dedent("""\
+        import os
+        import sys
+        def main():
+            sys.path.insert(0, "src")
+            import thedas_io as ext
+            ext.register()
+            import bpy
+            bpy.ops.wm.open_mainfile(filepath=r"%s")
+            from thedas_io.export import ITEMS, export_all
+            scene = bpy.context.scene
+            out = os.path.join(os.path.dirname(bpy.data.filepath), "out")
+            written, errors = export_all(out, scene.thedas_io_export_tint,
+                                        scene.thedas_io_tint_name)
+            return {"items": sorted(ITEMS), "written": sorted(written),
+                    "errors": errors, "notes": scene.thedas_io_registry_notes}
+        """)
+        % first["blend"].replace("\\", "\\\\")
+    )
+    assert "c_corspidra_0.mmh" in again["items"]
+    assert "c_corspidr_0.msh" in again["items"]
+    assert "c_corspidra_0.mmh" in again["written"]
+    assert again["errors"] == []
+    assert again["notes"] == ""
+
+
+def test_reopening_with_missing_db_diagnoses_instead_of_lying():
+    """When the database is gone, the export button must name the files it
+    could not restore, not claim nothing was imported."""
+    first = run(
+        _MMH_SETUP
+        + textwrap.dedent("""\
+        def main():
+            tmp, res = mmh_setup()
+            try:
+                import os
+                import bpy
+                from thedas_io.export import ITEMS
+                from thedas_io.ui import _store_registry
+                _store_registry(bpy.context.scene)
+                bpy.ops.wm.save_as_mainfile(
+                    filepath=os.path.join(tmp, "scene.blend"))
+                return {"blend": os.path.join(tmp, "scene.blend"),
+                        "db": bpy.context.scene.thedas_io_db_path,
+                        "items": sorted(ITEMS)}
+            finally:
+                mmh_cleanup()
+        """)
+    )
+    assert first["items"], "the import should have registered something"
+
+    again = run(
+        textwrap.dedent("""\
+        import os
+        import sys
+        def main():
+            sys.path.insert(0, "src")
+            import thedas_io as ext
+            ext.register()
+            import bpy
+            os.remove(r"%s")  # the database moved away
+            bpy.ops.wm.open_mainfile(filepath=r"%s")
+            from thedas_io.export import ITEMS
+            from thedas_io.export_registry import import_gate_message
+            scene = bpy.context.scene
+            res = sorted(bpy.ops.thedas_io.export_assets())
+            return {"items": sorted(ITEMS),
+                    "rows": len(scene.thedas_io_export_items),
+                    "msg": import_gate_message(scene),
+                    "notes": scene.thedas_io_registry_notes,
+                    "res": res}
+        """)
+        % (first["db"].replace("\\", "\\\\"), first["blend"].replace("\\", "\\\\"))
+    )
+    assert again["items"] == []  # nothing could be restored
+    assert again["rows"] > 0  # but the export list still lists the files
+    assert again["res"] == ["CANCELLED"]
+    assert "Could not restore" in again["msg"]
+    assert "c_corspidra_0.mmh" in again["msg"]
+    assert again["notes"], "the failure must be recorded for the buttons"
+
+
+def test_reopening_survives_one_bad_entry():
+    """One unrestorable entry must not take the rest of the registry down."""
+    assert run(
+        textwrap.dedent("""\
+        import json
+        import os
+        import shutil
+        import sys
+        import tempfile
+        def main():
+            sys.path.insert(0, "src")
+            import thedas_io as ext
+            ext.register()
+            import bpy
+            from thedas_io.export import ITEMS
+            from thedas_io.export_registry import rebuild_registry
+            tmp = tempfile.mkdtemp()
+            shutil.copy(os.path.join("data", "c_corspidr_0.msh"),
+                        os.path.join(tmp, "good.msh"))
+            scene = bpy.context.scene
+            scene.thedas_io_registry = json.dumps([
+                {"f": "good.msh", "k": "msh", "objs": [], "arm": "", "meshes": [],
+                 "row": {"package": None, "filename": "good.msh", "ext": ".msh",
+                         "path": os.path.join(tmp, "good.msh")}},
+                {"f": "gone.msh", "k": "msh", "objs": [], "arm": "", "meshes": [],
+                 "row": {"package": None, "filename": "gone.msh", "ext": ".msh",
+                         "path": os.path.join(tmp, "gone.msh")}},
+            ])
+            notes = rebuild_registry(scene)
+            return {"items": sorted(ITEMS), "notes": notes}
+        """)
+    ) == {
+        "items": ["good.msh"],
+        "notes": ["gone.msh: not found in the asset database"],
+    }
+
+
+def test_new_mesh_survives_reopen():
+    """A New Mesh copy is in no database; reopening must still export it."""
+    first = run(
+        _MMH_SETUP
+        + textwrap.dedent("""\
+        def main():
+            tmp, res = mmh_setup()
+            try:
+                import os
+                import bpy
+                from thedas_io.export import ITEMS
+                scene = bpy.context.scene
+                mesh = next(o for o in scene.objects if o.type == "MESH")
+                bpy.context.view_layer.objects.active = mesh
+                scene.thedas_io_new_mesh_name = "corspidr_copy"
+                made = sorted(bpy.ops.thedas_io.new_mesh())
+                bpy.ops.wm.save_as_mainfile(
+                    filepath=os.path.join(tmp, "scene.blend"))
+                return {"blend": os.path.join(tmp, "scene.blend"),
+                        "made": made, "items": sorted(ITEMS)}
+            finally:
+                mmh_cleanup()
+        """)
+    )
+    assert first["made"] == ["FINISHED"]
+    assert "corspidr_copy.msh" in first["items"]
+
+    again = run(
+        textwrap.dedent("""\
+        import os
+        import sys
+        def main():
+            sys.path.insert(0, "src")
+            import thedas_io as ext
+            ext.register()
+            import bpy
+            bpy.ops.wm.open_mainfile(filepath=r"%s")
+            from thedas_io.export import ITEMS, export_all
+            scene = bpy.context.scene
+            out = os.path.join(os.path.dirname(bpy.data.filepath), "out")
+            written, errors = export_all(out, scene.thedas_io_export_tint,
+                                        scene.thedas_io_tint_name)
+            return {"items": sorted(ITEMS), "written": sorted(written),
+                    "errors": errors}
+        """)
+        % first["blend"].replace("\\", "\\\\")
+    )
+    assert "corspidr_copy.msh" in again["items"]
+    assert "corspidr_copy.msh" in again["written"]
+    assert again["errors"] == []
+
+
+def test_save_stores_items_added_after_import():
+    """The registry blob is refreshed on save, so a late item rides along."""
+    assert run(
+        textwrap.dedent("""\
+        import json
+        import os
+        import sys
+        import tempfile
+        def main():
+            sys.path.insert(0, "src")
+            import thedas_io as ext
+            ext.register()
+            import bpy
+            from thedas_io.export import remember
+            tmp = tempfile.mkdtemp()
+            scene = bpy.context.scene
+            remember("late.msh", "msh", None, b"x")  # e.g. a collision cook
+            before = sorted(e["f"] for e in json.loads(scene.thedas_io_registry or "[]"))
+            bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tmp, "scene.blend"))
+            after = sorted(e["f"] for e in json.loads(scene.thedas_io_registry or "[]"))
+            return {"before": before, "after": after}
+        """)
+    ) == {"before": [], "after": ["late.msh"]}
+
+
+def test_reopened_mmh_export_sees_a_bone_rename():
+    """A reopened hierarchy must still notice edits, not re-write stock bytes.
+
+    hosts and mesh_nodes are recorded in the registry blob; without them the
+    export silently writes the source .mmh even after a bone was renamed.
+    """
+    first = run(
+        _MMH_SETUP
+        + textwrap.dedent("""\
+        def main():
+            tmp, res = mmh_setup()
+            try:
+                import os
+                import bpy
+                from thedas_io.ui import _store_registry
+                _store_registry(bpy.context.scene)
+                bpy.ops.wm.save_as_mainfile(
+                    filepath=os.path.join(tmp, "scene.blend"))
+                return {"blend": os.path.join(tmp, "scene.blend")}
+            finally:
+                mmh_cleanup()
+        """)
+    )
+
+    again = run(
+        textwrap.dedent("""\
+        import os
+        import sys
+        def main():
+            sys.path.insert(0, "src")
+            import thedas_io as ext
+            ext.register()
+            import bpy
+            bpy.ops.wm.open_mainfile(filepath=r"%s")
+            from thedas_io.export import export_all
+            scene = bpy.context.scene
+            arm = next(o for o in scene.objects if o.type == "ARMATURE")
+            bpy.context.view_layer.objects.active = arm
+            bpy.ops.object.mode_set(mode="EDIT")
+            arm.data.edit_bones[0].name = "renamed_node"
+            bpy.ops.object.mode_set(mode="OBJECT")
+            out = os.path.join(os.path.dirname(bpy.data.filepath), "out")
+            written, errors = export_all(out, scene.thedas_io_export_tint,
+                                        scene.thedas_io_tint_name)
+            stock = open(os.path.join("data", "c_corspidra_0.mmh"), "rb").read()
+            made = open(os.path.join(out, "c_corspidra_0.mmh"), "rb").read()
+            return {"errors": errors, "differs": made != stock,
+                    "written": sorted(written)}
+        """)
+        % first["blend"].replace("\\", "\\\\")
+    )
+    assert "c_corspidra_0.mmh" in again["written"]
+    assert again["errors"] == []
+    assert again["differs"], "the renamed bone should have changed the .mmh"

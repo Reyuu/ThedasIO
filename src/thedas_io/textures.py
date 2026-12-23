@@ -56,11 +56,11 @@ def _resolve_texture(
 
     source = mao_path.parent / res
     if source.is_file():
-        return load_image(source)
+        return load_image(source, row)
     if row is not None and not row.get("package"):
         sibling = Path(row["path"]).parent / res
         if sibling.is_file():
-            return load_image(sibling)
+            return load_image(sibling, row)
 
     anchor = (
         dict(row)
@@ -77,7 +77,7 @@ def _resolve_texture(
     except (OSError, ValueError, KeyError, sqlite3.Error):
         hit = None
     if hit is not None and Path(hit).is_file():
-        return load_image(hit)
+        return load_image(hit, anchor)
 
     # texture in archive, pull from loaded db items
 
@@ -91,7 +91,7 @@ def _resolve_texture(
         return None
     pil = PilImage.open(io.BytesIO(tex_bytes))
     pil.load()
-    return _new_image(leaf_name(res), pil, tex_bytes)
+    return _new_image(leaf_name(res), pil, tex_bytes, anchor)
 
 
 def _cache_dir() -> Path:
@@ -271,7 +271,7 @@ def _blit(image: Any, pil: PilImage.Image, role: str | None) -> None:
     image.update()
 
 
-def _new_image(name: str, pil: PilImage.Image, raw: bytes) -> Any:
+def _new_image(name: str, pil: PilImage.Image, raw: bytes, row: Any = None) -> Any:
     # blender image from pillow pixels, stashes source bytes
 
     cached = _cache_dir() / Path(name).name
@@ -300,17 +300,17 @@ def _new_image(name: str, pil: PilImage.Image, raw: bytes) -> Any:
         image.pack()  # pixels ride along in blend
     except RuntimeError:
         pass
-    remember(name, "texture", None, raw)["objects"].append(image)
+    remember(name, "texture", None, raw, row=row)["objects"].append(image)
     return image
 
 
-def load_image(path: str | Path) -> Any:
+def load_image(path: str | Path, row: Any = None) -> Any:
     # dds/tga file to blender image, stashes source bytes
 
     raw = Path(path).read_bytes()
     pil = PilImage.open(io.BytesIO(raw))
     pil.load()
-    return _new_image(Path(path).name, pil, raw)
+    return _new_image(Path(path).name, pil, raw, row)
 
 
 def _missing_image(res: str, images: dict) -> Any:

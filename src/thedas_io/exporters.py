@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import bpy
 from PIL import Image as PilImage
 
 from .asset_db.scanner import leaf_name
-from .export import ITEMS, check_model, connected, export_all
-from .export_registry import _push_renames
+from .export import ITEMS, check_model, connected, export_all, remember
+from .export_registry import _push_renames, _store_registry, _sync_export_items, import_gate_message
 from .fsio import save_image_atomic, write_text_atomic
 from .geometry import decode_chunk
 from .substance import (
@@ -48,7 +48,7 @@ class THEDAS_IO_OT_check_model(bpy.types.Operator):
 
     def execute(self, context: Any) -> set:
         if not ITEMS:
-            self.report({"WARNING"}, "Nothing imported yet")
+            self.report({"WARNING"}, import_gate_message(context.scene))
             return {"CANCELLED"}
 
         scene = context.scene
@@ -84,7 +84,7 @@ class THEDAS_IO_OT_export_assets(bpy.types.Operator):
 
     def execute(self, context: Any) -> set:
         if not ITEMS:
-            self.report({"WARNING"}, "Nothing imported yet")
+            self.report({"WARNING"}, import_gate_message(context.scene))
             return {"CANCELLED"}
 
         scene = context.scene
@@ -119,6 +119,81 @@ class THEDAS_IO_OT_export_assets(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class THEDAS_IO_OT_new_mesh(bpy.types.Operator):
+    # duplicate the active imported mesh object as a fresh .msh export item
+
+    bl_idname = "thedas_io.new_mesh"
+    bl_label = "New Mesh"
+    bl_description = (
+        "Duplicate the active imported mesh object as a new export item under "
+        "a new file name, sharing the source file's chunk structure so it can "
+        "be edited and exported on its own"
+    )
+    bl_options: ClassVar[set[str]] = {"REGISTER", "UNDO"}  # type: ignore
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return context.view_layer.objects.active is not None
+
+    def execute(self, context: Any) -> set:
+        active = context.view_layer.objects.active
+        if active is None or active.type != "MESH":
+            self.report({"WARNING"}, "Select an imported mesh object first")
+            return {"CANCELLED"}
+
+        source_key = source_item = chunk = None
+        for key, item in ITEMS.items():
+            if item.get("kind") != "msh":
+                continue
+            for entry in item.get("objects") or []:
+                obj, entry_chunk = entry if isinstance(entry, (tuple, list)) else (entry, None)
+                if obj is active:
+                    source_key, source_item, chunk = key, item, entry_chunk
+                    break
+            if source_item is not None:
+                break
+
+        if source_item is None or source_key is None:
+            self.report({"WARNING"}, "Active object is not part of an imported .msh")
+            return {"CANCELLED"}
+
+        scene = context.scene
+        name = getattr(scene, "thedas_io_new_mesh_name", "") or ""
+        name = name.strip()
+        if not name:
+            name = f"{Path(source_key).stem}_copy"
+        if not name.endswith(".msh"):
+            name = f"{name}.msh"
+        if name in ITEMS:
+            self.report({"WARNING"}, f"{name} already exists; pick another name")
+            return {"CANCELLED"}
+
+        new_data = active.data.copy()
+        new_obj = bpy.data.objects.new(new_data.name, new_data)
+        context.collection.objects.link(new_obj)
+        for prop in ("thedas_io_row_to_vert", "thedas_io_bone_index", "thedas_io_frame_channels"):
+            try:
+                value = active[prop]
+            except (AttributeError, ReferenceError, KeyError):
+                continue
+            try:
+                new_obj[prop] = value
+            except (AttributeError, ReferenceError, TypeError):
+                continue
+
+        new_item = remember(name, "msh", source_item.get("model"), source_item.get("raw") or b"")
+        new_item["objects"] = [(new_obj, chunk)]
+        # copy's source row, so reopening can resolve it like the original
+        if source_item.get("row"):
+            new_item["row"] = dict(source_item["row"])
+
+        _sync_export_items(scene)
+        _store_registry(scene)
+
+        self.report({"INFO"}, f"New mesh item: {name}")
+        return {"FINISHED"}
+
+
 def _checked_keys(scene: Any) -> set | None:
     # checked roots. None means "no object list at all, export everything";
     # a list that exists but has nothing ticked resolves to an empty set, so a
@@ -148,7 +223,7 @@ class THEDAS_IO_OT_export_substance(bpy.types.Operator):
 
     def execute(self, context: Any) -> set:
         if not ITEMS:
-            self.report({"WARNING"}, "Nothing imported yet")
+            self.report({"WARNING"}, import_gate_message(context.scene))
             return {"CANCELLED"}
 
         scene = context.scene
@@ -301,7 +376,7 @@ class THEDAS_IO_OT_import_substance(bpy.types.Operator):
 
     def execute(self, context: Any) -> set:
         if not ITEMS:
-            self.report({"WARNING"}, "Nothing imported yet")
+            self.report({"WARNING"}, import_gate_message(context.scene))
             return {"CANCELLED"}
 
         scene = context.scene

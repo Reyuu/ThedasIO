@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "thedas_io"
-version = "0.1.0"
+version = "0.4.3"
 name = "ThedasIO"
 tagline = "Import Dragon Age: Origins meshes and hierarchies"
 maintainer = "Reyuu <7038406+Reyuu@users.noreply.github.com>"

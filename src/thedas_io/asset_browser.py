@@ -127,6 +127,15 @@ def _scene_db(scene: Any) -> Path:
     )
 
 
+def _retry_registry(scene: Any) -> None:
+    # a session whose reopen failed to restore (the database had moved) can be
+    # revived once the path is fixed; imported lazily to avoid a cycle, since
+    # export_registry imports _scene_db from this module
+    from .export_registry import retry_rebuild
+
+    retry_rebuild(scene)
+
+
 _FILL_ASSETS_CACHE: dict = {}  # scene -> (ext, name, package, game, limit, offset)
 
 
@@ -405,6 +414,7 @@ class THEDAS_IO_OT_scan_assets(bpy.types.Operator):
             return {"CANCELLED"}
 
         rows, total, page = _refresh_assets_page(context, scene, page=0)
+        _retry_registry(scene)
         stats = state.get("stats") or {}
         notes = []
         if stats.get("missing"):
@@ -491,4 +501,5 @@ class THEDAS_IO_OT_reset_db_path(bpy.types.Operator):
         except (OSError, ValueError, KeyError, sqlite3.Error) as e:
             self.report({"ERROR"}, f"Failed to reset: {e}")
             return {"CANCELLED"}
+        _retry_registry(scene)
         return {"FINISHED"}

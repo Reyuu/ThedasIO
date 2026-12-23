@@ -129,7 +129,8 @@ Check model prints one warning per note. `Model clean` means there are none.
 
 | Message | Meaning |
 |---|---|
-| `Nothing imported yet` | Import a model first. |
+| `Nothing imported yet` | No import has happened, and the scene holds no export rows either. Import a model first. |
+| `Could not restore N imported file(s): ...` | The .blend was saved with imports, but reopening could not find their source files. The named files and the reason follow. Re-point the asset database, or re-import. |
 | `Nothing checked to export` | Tick at least one row in the export list. |
 | `Exported N files to <folder>` | Export finished. |
 | `SKIPPED N: ...` | These files failed and were not written. Each entry names the file. The others were written. |
@@ -142,6 +143,21 @@ Check model prints one warning per note. `Model clean` means there are none.
 | `Select the armature that should play the animation` | Make an armature active first. |
 | `No bone in <armature> matched <clip>'s channels` | The animation does not belong to this model. |
 | `Could not read <file>: ...` | The file is damaged or not an animation. |
+
+## Reopening a saved .blend
+
+The export registry (which files were imported and where each came from) lives in
+Python memory, so it is written into the scene as a JSON record and re-resolved
+when the .blend is opened. The record is refreshed on every save, so imports,
+**New Mesh** copies and collision edits are all covered.
+
+Restoring a file needs its source. A file imported from disk restores from the
+path recorded at import, so it needs no database. A file imported from an archive
+restores from the asset database, so opening the .blend on a machine (or with a
+database path) that cannot see that archive reports
+`Could not restore N imported file(s)` instead of `Nothing imported yet`. Fix the
+database path (or rescan) and the export buttons pick the imports back up without
+a re-import.
 
 ## Scan report
 

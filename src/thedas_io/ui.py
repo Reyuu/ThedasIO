@@ -39,15 +39,17 @@ from .export_registry import (
     _on_depsgraph_update,
     _prune_export_items,  # noqa: F401 - kept on the ui facade for tests
     _push_renames,  # noqa: F401 - kept on the ui facade for tests
-    _store_registry,  # noqa: F401 - kept on the ui facade for tests
+    _store_registry,
     _sync_export_items,  # noqa: F401 - kept on the ui facade for tests
     rebuild_registry,
+    store_rebuild_notes,
 )
 from .exporters import (
     THEDAS_IO_OT_check_model,
     THEDAS_IO_OT_export_assets,
     THEDAS_IO_OT_export_substance,
     THEDAS_IO_OT_import_substance,
+    THEDAS_IO_OT_new_mesh,
 )
 from .importers import (
     THEDAS_IO_OT_import_asset,
@@ -119,6 +121,7 @@ _CLASSES: tuple = (
     THEDAS_IO_OT_import_asset,
     THEDAS_IO_OT_import_file,
     THEDAS_IO_OT_export_assets,
+    THEDAS_IO_OT_new_mesh,
     THEDAS_IO_OT_check_model,
     THEDAS_IO_OT_reload_textures,
     THEDAS_IO_OT_export_substance,
@@ -130,6 +133,7 @@ _STRING_PROPS = (
     "thedas_io_filter_package",
     "thedas_io_db_path",
     "thedas_io_addins_dir",
+    "thedas_io_new_mesh_name",
 )
 _DIR_PROPS = ("thedas_io_export_dir", "thedas_io_sp_dir")
 # drawn inputs need name and tooltip, text at draw only relabels
@@ -156,6 +160,10 @@ _PROP_TEXT = {
             "alongside the game folder when Include AddIns is on. "
             "Blank uses Documents/BioWare/Dragon Age/AddIns"
         ),
+    ),
+    "thedas_io_new_mesh_name": (
+        "New mesh name",
+        "File name the duplicated mesh is exported as; .msh is added if missing",
     ),
     "thedas_io_export_dir": (
         "Export to",
@@ -203,6 +211,7 @@ _SCENE_PROPS = (
     "thedas_io_frame_vectors",
     "thedas_io_import_source",
     "thedas_io_registry",
+    "thedas_io_registry_notes",
     "thedas_io_disk_file",
     "thedas_io_disk_local",
     "thedas_io_weld",
@@ -356,6 +365,11 @@ def register() -> None:
         description="JSON record of imported resources, so reopening "
         "the file can restore the export registry",
     )
+    bpy.types.Scene.thedas_io_registry_notes = bpy.props.StringProperty(  # type: ignore
+        name="Registry notes",
+        description="Why the last reopen could not restore some imported "
+        "files, shown by the export buttons",
+    )
     bpy.types.Scene.thedas_io_disk_file = bpy.props.StringProperty(  # type: ignore
         name="File", subtype="FILE_PATH", description="Model file to import (.msh or .mmh)"
     )
@@ -407,6 +421,15 @@ def register() -> None:
     pres = bpy.app.handlers.save_pre
     if _repack_textures not in pres:
         pres.append(bpy.app.handlers.persistent(_repack_textures))
+    if _store_all_registries not in pres:
+        pres.append(bpy.app.handlers.persistent(_store_all_registries))
+
+
+def _store_all_registries(_dummy: Any = None) -> None:
+    # items added after the import (New Mesh, collision cooks) must still be in
+    # the saved blob, so refresh it on every save
+    for scene in list(getattr(getattr(bpy, "data", None), "scenes", None) or []):
+        _store_registry(scene)
 
 
 _LOAD_HANDLER: Any = None
@@ -447,11 +470,20 @@ def _on_file_load(_dummy: Any) -> None:
 
     for scene in list(getattr(getattr(bpy, "data", None), "scenes", None) or []):
         try:
-            for note in rebuild_registry(scene):
-                print(f"DAO: {note}")
-        except (AttributeError, KeyError, ValueError) as e:
+            notes = rebuild_registry(scene)
+        except (
+            AttributeError,
+            KeyError,
+            ValueError,
+            OSError,
+            IndexError,
+            TypeError,
+        ) as e:
             print(f"DAO: registry rebuild failed: {e}")
-            continue
+            notes = [f"registry rebuild failed: {e}"]
+        for note in notes:
+            print(f"DAO: {note}")
+        store_rebuild_notes(scene, notes)
 
     # old blend may carry free-text value
     known = {item[0] for item in _EXT_ITEMS}
@@ -496,6 +528,10 @@ def unregister() -> None:
     try:
         bpy.app.handlers.save_pre.remove(_repack_textures)
     except ValueError:
+        pass
+    try:
+        bpy.app.handlers.save_pre.remove(_store_all_registries)
+    except (ValueError, TypeError):
         pass
     try:
         bpy.app.handlers.load_post.remove(_LOAD_HANDLER)

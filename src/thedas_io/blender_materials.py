@@ -47,11 +47,11 @@ def apply_materials(
             return None
         parsed = parse_mao_bytes(mao_bytes)
 
-        item = remember(mao_path.name, "mao", parsed, mao_bytes)
+        item = remember(mao_path.name, "mao", parsed, mao_bytes, row=row)
     else:
         mao_bytes = mao_path.read_bytes()
         parsed = parse_mao_bytes(mao_bytes)
-        item = remember(mao_path.name, "mao", parsed, mao_bytes)
+        item = remember(mao_path.name, "mao", parsed, mao_bytes, row=row)
 
     images = {}
     for semantic, res in (parsed.get("textures") or {}).items():

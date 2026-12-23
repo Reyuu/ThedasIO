@@ -38,6 +38,39 @@ def test_reimport_drops_stale_members():
     assert ITEMS["a.msh"]["objects"] == []
 
 
+def test_remember_stores_source_row_subset():
+    """The resolving row is persisted so reopening can re-resolve the source.
+
+    Only the resolution keys are kept; the rest is per-import state.
+    """
+    row = {
+        "package": None,
+        "filename": "a.msh",
+        "ext": ".msh",
+        "path": "C:/game/a.msh",
+        "name_hash": 7,
+        "resource": "art\\a.msh",
+        "junk": object(),
+    }
+    item = remember("a.msh", "msh", SimpleNamespace(name="m"), b"v", row=row)
+    assert item["row"] == {
+        "package": None,
+        "filename": "a.msh",
+        "ext": ".msh",
+        "path": "C:/game/a.msh",
+        "name_hash": 7,
+        "resource": "art\\a.msh",
+    }
+
+    # a plain remember (tests, synthesized items) stores nothing, not a stale row
+    plain = remember("b.msh", "msh", SimpleNamespace(name="m2"), b"v")
+    assert plain["row"] == {}
+
+    # a re-import replaces the row with the new source
+    again = remember("a.msh", "msh", SimpleNamespace(name="m3"), b"w", row={"path": "D:/a.msh"})
+    assert again["row"] == {"path": "D:/a.msh"}
+
+
 def test_texture_reimport_does_not_grow():
     """Textures pass model=None, so 'latest wins' is what keeps the list short.
 
