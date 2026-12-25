@@ -228,3 +228,33 @@ def test_operator_reports_and_cancels_empty():
     op2 = ui.THEDAS_IO_OT_check_model()
     assert op2.execute(SimpleNamespace(scene=scene)) == {"FINISHED"}
     assert any("no MAO" in text for _, text in op2.reports)
+
+
+def test_mmh_checks_and_tint_skip_removed_objects():
+    from thedas_io.export import (
+        _ani_clips,
+        _check_material_transparency,
+        _check_mesh_multi_slot,
+        _check_tint_semantic_match,
+        _texture_bytes,
+        _tint_by_material,
+    )
+
+    class _DeadObject:
+        def __getattr__(self, name):
+            raise ReferenceError("StructRNA of type Object has been removed")
+
+    dead = _DeadObject()
+    item = {
+        "file": "cth_beta.mmh",
+        "kind": "mmh",
+        "mesh_nodes": [(SimpleNamespace(name="node0"), dead)],
+        "meshes": [dead],
+        "armature": dead,
+    }
+    assert _check_mesh_multi_slot(item) == []
+    assert _check_material_transparency(item) == []
+    assert _check_tint_semantic_match(item) == []
+    assert _tint_by_material(item) == {}
+    assert _ani_clips(item) == []
+    assert _texture_bytes({"file": "a.dds", "raw": b"", "objects": [dead]}) is None

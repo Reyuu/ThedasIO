@@ -508,7 +508,16 @@ def _same(a: Any, b: Any) -> bool:
 
 
 def proxies_for(item: Any) -> list:
-    return list(item.get("collision") or [])
+    out = []
+    for obj in item.get("collision") or []:
+        if obj is None:
+            continue
+        try:
+            _ = obj.name
+        except ReferenceError:
+            continue
+        out.append(obj)
+    return out
 
 
 def mark_snapshots(objects: list) -> None:
@@ -612,6 +621,10 @@ def adopted_specs(item: Any) -> list:
     arm = item.get("armature")
     if arm is None:
         return []
+    try:
+        arm_bones = arm.data.bones
+    except (AttributeError, ReferenceError):
+        return []
     owner = item.get("file", "")
     collection = collection_for(owner)
     if collection is None:
@@ -624,7 +637,7 @@ def adopted_specs(item: Any) -> list:
         if obj.get("thedas_io_phy_owner") not in (None, "", owner):
             continue
         bone_name = str(obj.get("thedas_io_phy_bone") or "")
-        if not bone_name or bone_name not in arm.data.bones:
+        if not bone_name or bone_name not in arm_bones:
             continue
         if obj.name in tracked:
             continue

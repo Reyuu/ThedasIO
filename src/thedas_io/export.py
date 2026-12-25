@@ -323,10 +323,14 @@ def _ani_clips(item: Item) -> list:
     arm = item.get("armature")
     if arm is None:
         return []
+    try:
+        arm_name = arm.name
+    except ReferenceError:
+        return []
     return [
         action
         for action in bpy.data.actions
-        if str(action.get("thedas_io_ani_armature") or "") == arm.name
+        if str(action.get("thedas_io_ani_armature") or "") == arm_name
         and action.get("thedas_io_ani_base64") is not None
     ]
 
@@ -828,12 +832,27 @@ def _obj_materials(obj: Any) -> list:
     return names
 
 
+def _is_live_mesh(obj: Any) -> bool:
+    if obj is None:
+        return False
+    try:
+        return getattr(obj, "type", "") == "MESH"
+    except ReferenceError:
+        return False
+
+
 def _tint_by_material(item: Item) -> dict:
     # {MAO MaterialObject name: that material's ten tint colours}
     wanted = {group_name(side) for side in SIDES}
     by_material = {}
     for obj in item.get("meshes") or []:
-        for mat in obj.data.materials if obj.type == "MESH" else ():
+        if not _is_live_mesh(obj):
+            continue
+        try:
+            mats = obj.data.materials
+        except (AttributeError, ReferenceError):
+            continue
+        for mat in mats:
             tree = getattr(mat, "node_tree", None)
             if tree is None:
                 continue
@@ -948,7 +967,7 @@ def _check_mesh_multi_slot(item: Item) -> list:
     # than the engine will honour on one mshh node.
     notes: list = []
     for node, linked in item.get("mesh_nodes") or []:
-        if linked is None or linked.type != "MESH":
+        if not _is_live_mesh(linked):
             continue
         try:
             n_slots = len(linked.data.materials)
@@ -983,7 +1002,7 @@ def _check_material_transparency(item: Item) -> list:
     notes: list = []
     wanted = {group_name(side) for side in SIDES}
     for obj in item.get("meshes") or []:
-        if getattr(obj, "type", "") != "MESH":
+        if not _is_live_mesh(obj):
             continue
         try:
             mats = obj.data.materials
@@ -1050,7 +1069,7 @@ def _check_tint_semantic_match(item: Item) -> list:
     notes: list = []
     wanted = {group_name(side) for side in SIDES}
     for obj in item.get("meshes") or []:
-        if getattr(obj, "type", "") != "MESH":
+        if not _is_live_mesh(obj):
             continue
         try:
             mats = obj.data.materials
@@ -1150,9 +1169,19 @@ def _texture_bytes(
     item: Item, tint: dict | None = None, renames: dict | None = None
 ) -> bytes | None:
     # re-encode only when Blender pixels differ from the decoded source
-    if not item.get("objects"):
+    objs = item.get("objects")
+    if not objs:
         return None  # no live image to compare; the source bytes stand
-    img = item["objects"][-1]  # latest import wins when a name repeats
+    img = None
+    for candidate in reversed(objs):  # latest live import wins when a name repeats
+        try:
+            _ = candidate.size
+            img = candidate
+            break
+        except (AttributeError, ReferenceError):
+            continue
+    if img is None:
+        return None
     pil = Image.open(io.BytesIO(item["raw"]))
     pil.load()
     role = role_of(item["file"])

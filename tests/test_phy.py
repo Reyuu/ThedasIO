@@ -494,3 +494,17 @@ def test_adding_a_primitive_the_file_defines_but_never_uses():
     assert reader.mmh_name == "cai_lrgcrna_0.mmh"
     added = next(s for s in reader.shapes if s.name == "TESTBOX")
     assert added.box_dim == pytest.approx((0.3, 0.4, 0.5), abs=1e-6)
+
+
+def test_phy_scene_skips_removed_proxy_and_armature_references():
+    from thedas_io.phy.scene import adopted_specs, edits_for, proxies_for
+
+    class _DeadObject:
+        def __getattr__(self, name):
+            raise ReferenceError("StructRNA of type Object has been removed")
+
+    dead = _DeadObject()
+    item = {"file": "em_cth_coma_0.mmh", "collision": [dead], "armature": dead}
+    assert proxies_for(item) == []
+    assert edits_for(item) == {}
+    assert adopted_specs(item) == []
